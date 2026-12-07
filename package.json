@@ -1,0 +1,10 @@
+{
+  "name": "paper-puppet-weight-paint",
+  "version": "1.0.0",
+  "description": "网格权重绘制图形应用：软布披风网格在纸偶动画编辑器中打开、刷写、锁骨、复核",
+  "type": "module",
+  "scripts": {
+    "test": "node test/run-tests.js",
+    "serve": "node server.mjs"
+  }
+}

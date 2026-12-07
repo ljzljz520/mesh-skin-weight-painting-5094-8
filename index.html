@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>纸偶动画编辑器 — 软布披风网格权重绘制</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>纸偶动画编辑器 · 软布披风权重绘制</h1>
+    <div class="file-bar">
+      <label>当前网格
+        <select id="active-mesh">
+          <option value="0">软布披风（原始样例）</option>
+        </select>
+      </label>
+      <button id="make-copy">增加可编辑副本</button>
+      <button id="save-file">保存工程</button>
+      <label class="file-btn">打开工程
+        <input type="file" id="open-file" accept="application/json" hidden />
+      </label>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="group">
+      <span>目标骨：</span>
+      <button class="bone-btn" data-bone="0">下骨</button>
+      <button class="bone-btn active" data-bone="2">上骨</button>
+      <button class="bone-btn" data-bone="1">中骨</button>
+    </div>
+    <div class="group">
+      <label>互斥策略
+        <select id="mode-select">
+          <option value="redistribute">改未锁权重（redistribute）</option>
+          <option value="split">拆分笔划（split）</option>
+        </select>
+      </label>
+      <label>半径 <input type="range" id="radius" min="10" max="160" value="42" />
+        <span id="radius-val">42</span></label>
+      <label>强度 <input type="range" id="strength" min="0.05" max="1" step="0.05" value="0.25" />
+        <span id="strength-val">0.25</span></label>
+    </div>
+    <div class="group">
+      <button id="tool-paint">笔刷工具</button>
+      <button id="tool-lock">锁骨工具</button>
+      <button id="tool-pose">骨条拖动</button>
+      <button id="undo">撤销一笔</button>
+      <button id="redo">重做</button>
+    </div>
+    <div class="group">
+      <button id="lock-seam">接缝顶点全部锁定</button>
+      <button id="twist">扭转上身</button>
+      <button id="reset-pose">复位姿态</button>
+      <label class="check"><input type="checkbox" id="texture-toggle" /> 像素纹理</label>
+    </div>
+  </div>
+
+  <main class="canvas-row">
+    <section class="panel">
+      <h2>实际绘制结果（披风网格）</h2>
+      <canvas id="mesh-canvas" width="400" height="280"></canvas>
+      <canvas id="sum-canvas" width="400" height="44"></canvas>
+    </section>
+    <section class="panel">
+      <h2>各骨权重色带（同一运行值）</h2>
+      <canvas id="band-canvas" width="400" height="280"></canvas>
+      <div class="legend-note">红=下骨 · 绿=中骨 · 蓝=上骨；顶点颜色为三骨色按权重混合，白圈=锁定顶点</div>
+    </section>
+  </main>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>度量：边缘变形误差 / 锁点位移</h2>
+      <table id="metrics"></table>
+    </section>
+
+    <section class="panel">
+      <h2>顶点权重与锁定状态</h2>
+      <label>查看顶点
+        <select id="vertex-pick"></select>
+      </label>
+      <table id="weight-table"></table>
+    </section>
+
+    <section class="panel">
+      <h2>独立复核</h2>
+      <p class="hint">先序列化载入软布披风网格，用独立 HSL 与距离反平方公式推导色带，再与运行值逐顶点比对。</p>
+      <button id="review">运行复核</button>
+      <div id="review-result"></div>
+    </section>
+
+    <section class="panel">
+      <h2>修改有效输入并解释变化来源</h2>
+      <label>上骨角度输入 <input type="number" id="explain-angle" value="0.6" step="0.1" min="-1.5" max="1.5" /></label>
+      <button id="explain">应用并解释</button>
+      <div id="explain-result"></div>
+    </section>
+  </div>
+
+  <div id="split-panel" class="panel" style="display:none">
+    <h2>拆分笔划后续</h2>
+    <p>存在目标骨被锁的顶点。选择一条未锁骨作为独立笔划的目标：</p>
+    <select id="split-bone">
+      <option value="0">下骨</option>
+      <option value="1">中骨</option>
+      <option value="2">上骨</option>
+    </select>
+    <button id="apply-split">对拆出顶点执行独立笔划</button>
+  </div>
+
+  <div id="status"></div>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

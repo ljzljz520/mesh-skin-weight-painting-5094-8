@@ -1,6 +1,7 @@
 // 工程文件：软布披风网格 + 骨链 + 权重模型，可在纸偶动画编辑器中打开
 import { createCapeMesh, initialWeights } from './mesh.js';
 import { createBoneChain } from './bones.js';
+import { createEmbroideryState, ensureEmbroideryState } from './embroidery/placement.js';
 
 export function createProject(name = '软布披风') {
   const chain = createBoneChain();
@@ -14,6 +15,7 @@ export function createProject(name = '软布披风') {
     model,
     paintedVertices: [],
     selection: { bone: 2, mode: 'redistribute', radius: 42, strength: 0.25 },
+    embroidery: createEmbroideryState(),
   };
 }
 
@@ -43,6 +45,7 @@ export function openProject(jsonText) {
   if (project.model.values.length !== project.mesh.vertices.length) {
     throw new Error('权重行数与顶点数不一致');
   }
+  ensureEmbroideryState(project);
   return project;
 }
 

@@ -46,6 +46,7 @@
       <button id="tool-paint">笔刷工具</button>
       <button id="tool-lock">锁骨工具</button>
       <button id="tool-pose">骨条拖动</button>
+      <button id="tool-embroidery">刺绣贴花</button>
       <button id="undo">撤销一笔</button>
       <button id="redo">重做</button>
     </div>
@@ -98,6 +99,81 @@
       <div id="explain-result"></div>
     </section>
   </div>
+
+  <section class="panel embroidery-panel" id="embroidery-panel">
+    <h2>裁缝刺绣贴花落位 · 接进网格权重绘制图形入口</h2>
+    <div class="emb-layout">
+      <div class="emb-controls">
+        <div class="emb-row">
+          <label>刺绣字样
+            <input id="emb-text" type="text" value="PAPER" maxlength="24" placeholder="如 PAPER / 纸偶" />
+          </label>
+          <label>落位来源
+            <select id="emb-source">
+              <option value="piece">按裁片排（留在衣片正面）</option>
+              <option value="pixel">跟随屏幕像素（对照：会跨褶背）</option>
+            </select>
+          </label>
+        </div>
+        <div class="emb-row">
+          <label>印花正翻参照
+            <select id="emb-reference">
+              <option value="front">正 · 衣片正面参照</option>
+              <option value="back">翻 · 翻面镜像参照</option>
+            </select>
+          </label>
+          <button id="emb-flip-reference" type="button">调换印花正翻参照</button>
+        </div>
+        <div class="emb-row">
+          <label>绣线预览旋转
+            <input id="emb-rotation" type="range" min="0" max="360" value="0" />
+            <span id="emb-rotation-val">0°</span>
+          </label>
+        </div>
+        <div class="emb-row">
+          <label>衣褶挡住指针时选中
+            <select id="emb-fold-select"></select>
+          </label>
+          <button id="emb-cycle-fold" type="button">轮换遮挡衣褶</button>
+        </div>
+        <div class="emb-row">
+          <button id="emb-simplify" type="button">网格简化·交换邻褶屏幕顺序</button>
+          <button id="emb-restore-grid" type="button">恢复原始网格顺序</button>
+        </div>
+        <div class="emb-row">
+          <label>目标割片
+            <select id="emb-piece-select"></select>
+          </label>
+          <button id="emb-place" type="button">在割片中心落位贴花</button>
+        </div>
+        <div class="emb-row">
+          <button id="emb-undo" type="button">刺绣撤销（按来源）</button>
+          <button id="emb-redo" type="button">刺绣重做</button>
+          <button id="emb-review" type="button">两次复核时机</button>
+        </div>
+        <div class="emb-row">
+          <button id="emb-diverge" type="button">留存“结果不再相同”的那一次</button>
+          <button id="emb-reverify" type="button">纸偶动画师复验留存记录</button>
+        </div>
+        <div class="emb-row">
+          <button id="emb-view-piece" type="button">直接查看剪下的带字衣片</button>
+          <button id="emb-export-json" type="button">交付 JSON 成件</button>
+          <button id="emb-export-svg" type="button">交付 SVG 割片轮廓</button>
+        </div>
+        <div id="emb-result" class="emb-result" aria-live="polite"></div>
+        <p class="hint">
+          用法：点「刺绣贴花」工具后在左侧披风画布点击落位——指针会被当前最上层衣褶挡住，
+          可用「衣褶挡住指针时选中」下拉或轮换按钮显式选定目标褶；网格简化后邻近衣褶甲/乙交换屏幕顺序。
+          「印花正翻」参照与选择会写入工程并可保存回读；「留存」保存换序后像素跟随与裁片排结果不同的那一次，
+          由纸偶动画师凭记录复验；最终以「剪下的带字衣片」判定操作者选择。
+        </p>
+      </div>
+      <div class="emb-preview">
+        <canvas id="piece-canvas" width="480" height="340"></canvas>
+        <div class="legend-note">可旋转绣线预览与割片轮廓（灰线=割片轮廓，红虚线=扣合边，金线=绣线针脚）</div>
+      </div>
+    </div>
+  </section>
 
   <div id="split-panel" class="panel" style="display:none">
     <h2>拆分笔划后续</h2>

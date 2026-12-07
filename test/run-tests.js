@@ -10,6 +10,7 @@ import * as t10 from './t10-review-copy.js';
 import * as t12 from './t12-side-by-side.js';
 import * as t13 from './t13-explain-change.js';
 import * as t14 from './t14-ui-smoke.js';
+import * as t15 from './t15-embroidery-placement.js';
 
 const suites = [
   ['T1/T7 权重归一与接缝全锁', t01],
@@ -22,6 +23,7 @@ const suites = [
   ['T10/T11 独立复核与可编辑副本', t10],
   ['T12 并排视图', t12],
   ['T13 输入变化解释', t13],
+  ['T15 刺绣贴花落位、衣褶遮挡换序与剪下的带字衣片交付', t15],
 ];
 
 for (const [name, suite] of suites) {

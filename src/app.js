@@ -6,12 +6,24 @@ import { reviewProject } from './review.js';
 import { weightColor, rgbCss, boneColor } from './colorbands.js';
 import { boneEndpoints } from './bones.js';
 import { dist } from './math2d.js';
+import {
+  createEmbroideryController,
+  drawEmbroideryOverlay,
+  drawCutPiecePreview,
+  buildCutPieceArtifact,
+  deliverCutPiece,
+  reviewEmbroidery,
+  reviewAfterRoundTrip,
+  captureDivergentRun,
+  reverifyDivergentRecord,
+} from './embroidery.js';
 
 const BONE_NAMES = ['lower 下骨', 'middle 中骨', 'upper 上骨'];
 
 const state = {
   project: createProject(),
   editor: null,
+  emb: null,
   tool: 'paint',
   dragBone: null,
   brush: null,
@@ -19,6 +31,7 @@ const state = {
   copies: [],
 };
 state.editor = createEditor(state.project);
+state.emb = createEmbroideryController(state.project);
 
 const meshCanvas = document.getElementById('mesh-canvas');
 const bandCanvas = document.getElementById('band-canvas');
@@ -26,6 +39,18 @@ const sumCanvas = document.getElementById('sum-canvas');
 const mctx = meshCanvas.getContext('2d');
 const bctx = bandCanvas.getContext('2d');
 const sctx = sumCanvas.getContext('2d');
+const pieceCanvas = document.getElementById('piece-canvas');
+const pctx = pieceCanvas ? pieceCanvas.getContext('2d') : null;
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+function onEl(id, type, fn) {
+  const el = $(id);
+  if (el) el.addEventListener(type, fn);
+  return el;
+}
 
 function canvasPoint(canvas, ev) {
   const rect = canvas.getBoundingClientRect();
@@ -39,8 +64,28 @@ function render() {
   drawScene(mctx, state.editor, { showTexture: state.showTexture, brush: state.brush });
   drawBandView(bctx, state.editor);
   drawSumStrip(sctx, state.editor);
+  renderEmbroideryViews();
   renderMetrics();
   renderWeightsTable();
+}
+
+// 刺绣叠加层（网格画布）与剪下的带字衣片预览（独立画布）
+function renderEmbroideryViews() {
+  if (!state.emb) return;
+  try {
+    drawEmbroideryOverlay(mctx, state.editor, state.emb, {
+      pointer: state.tool === 'embroidery' ? state.brush : null,
+    });
+  } catch (err) {
+    console.warn('刺绣网格叠加渲染失败：', err);
+  }
+  if (pctx && pieceCanvas) {
+    try {
+      drawCutPiecePreview(pctx, buildCutPieceArtifact(state.project));
+    } catch (err) {
+      console.warn('割片预览渲染失败：', err);
+    }
+  }
 }
 
 function renderMetrics() {
@@ -99,6 +144,16 @@ meshCanvas.addEventListener('mousemove', (ev) => {
 
 meshCanvas.addEventListener('mousedown', (ev) => {
   const p = canvasPoint(meshCanvas, ev);
+  if (state.tool === 'embroidery') {
+    const r = state.emb.placeAtPoint(p, state.editor.positions());
+    flash(
+      `刺绣落位：指针处遮挡衣褶=${r.blocking || '无'}，采用衣褶=${r.resolvedFold || '自动'}，` +
+      `裁片=${r.pieceId}，候选=${r.candidates.map((c) => c.foldId).join('/') || '无'}`,
+    );
+    syncEmbPanel();
+    render();
+    return;
+  }
   if (state.tool === 'pose') {
     const chain = state.project.chain;
     for (let i = 0; i < chain.bones.length; i++) {
@@ -204,6 +259,261 @@ document.getElementById('apply-split').addEventListener('click', () => {
   render();
 });
 
+// ---------- 刺绣贴花落位（接进网格权重绘制图形入口） ----------
+function populateEmbSelects() {
+  const foldSel = $('emb-fold-select');
+  if (foldSel && state.emb) {
+    const scene = state.emb.scene();
+    const current = state.project.embroidery.foldState.selectedFoldId || '';
+    foldSel.innerHTML =
+      `<option value="">自动：最上层遮挡衣褶</option>` +
+      scene.folds
+        .map((f) => `<option value="${f.id}">${f.name}（网格列 ${f.column}）</option>`)
+        .join('');
+    foldSel.value = current;
+  }
+  const pieceSel = $('emb-piece-select');
+  if (pieceSel && state.emb) {
+    pieceSel.innerHTML = state.emb.pieces
+      .map((p) => `<option value="${p.id}">${p.name}</option>`)
+      .join('');
+    pieceSel.value = state.project.embroidery.patch.pieceId;
+  }
+}
+
+function syncEmbPanel() {
+  const patch = state.project.embroidery?.patch;
+  if (!patch) return;
+  const textEl = $('emb-text');
+  if (textEl && document.activeElement !== textEl) textEl.value = patch.text;
+  const sourceEl = $('emb-source');
+  if (sourceEl) sourceEl.value = patch.source;
+  const refEl = $('emb-reference');
+  if (refEl) refEl.value = patch.reference;
+  const rotEl = $('emb-rotation');
+  if (rotEl && document.activeElement !== rotEl) rotEl.value = String(patch.rotationDeg);
+  const rotVal = $('emb-rotation-val');
+  if (rotVal) rotVal.textContent = `${patch.rotationDeg}°`;
+  const foldSel = $('emb-fold-select');
+  if (foldSel) foldSel.value = state.project.embroidery.foldState.selectedFoldId || '';
+  const pieceSel = $('emb-piece-select');
+  if (pieceSel) pieceSel.value = patch.pieceId;
+}
+
+function checksHtml(report) {
+  return `<ul>${report.checks
+    .map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓' : '✗'} ${c.name}${c.detail ? ` <span class="hint">${escapeHtml(c.detail)}</span>` : ''}</li>`)
+    .join('')}</ul>`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+}
+
+function showEmbResult(html, pass) {
+  const el = $('emb-result');
+  if (!el) return;
+  el.className = `emb-result ${pass ? 'pass' : 'fail'}`;
+  el.innerHTML = html;
+}
+
+onEl('tool-embroidery', 'click', () => {
+  state.tool = 'embroidery';
+  flash('工具：刺绣贴花 —— 点击左侧披风画布落位；注意最上层衣褶会挡住指针，可在面板中显式选择目标褶');
+});
+
+onEl('emb-text', 'input', (ev) => {
+  state.emb.setText(ev.target.value, { commit: false });
+});
+onEl('emb-text', 'change', () => {
+  state.emb.commit();
+  render();
+});
+
+onEl('emb-source', 'change', (ev) => {
+  state.emb.setSource(ev.target.value);
+  flash(`落位来源切换为：${ev.target.value === 'piece' ? '按裁片排（字样留在衣片正面）' : '跟随屏幕像素（用于对照褶背穿越故障）'}`);
+  render();
+});
+
+onEl('emb-reference', 'change', (ev) => {
+  state.emb.setReference(ev.target.value);
+  flash(`印花正翻参照：${ev.target.value === 'front' ? '正（衣片正面）' : '翻（翻面镜像）'}`);
+  render();
+});
+
+onEl('emb-flip-reference', 'click', () => {
+  const next = state.emb.swapReference();
+  const refEl = $('emb-reference');
+  if (refEl) refEl.value = next;
+  flash(`已调换印花正翻参照 → ${next === 'front' ? '正 · 衣片正面' : '翻 · 翻面镜像'}；成件坐标随之改变并可回读`);
+  render();
+});
+
+onEl('emb-rotation', 'input', (ev) => {
+  const deg = Number(ev.target.value) || 0;
+  state.emb.setRotation(deg, { commit: false });
+  const rotVal = $('emb-rotation-val');
+  if (rotVal) rotVal.textContent = `${deg}°`;
+  render();
+});
+onEl('emb-rotation', 'change', () => {
+  state.emb.commit();
+});
+
+onEl('emb-fold-select', 'change', (ev) => {
+  state.emb.selectFold(ev.target.value || null);
+  flash(ev.target.value ? `已显式选中衣褶：${ev.target.value}（即使它被上层褶挡住）` : '已改为自动采用最上层遮挡衣褶');
+  render();
+});
+
+onEl('emb-cycle-fold', 'click', () => {
+  const scene = state.emb.scene();
+  const ids = scene.folds.map((f) => f.id);
+  const cur = state.project.embroidery.foldState.selectedFoldId;
+  const idx = ids.indexOf(cur);
+  const next = ids[(idx + 1 + ids.length) % ids.length];
+  state.emb.selectFold(next);
+  const sel = $('emb-fold-select');
+  if (sel) sel.value = next;
+  flash(`轮换选中衣褶：${scene.byId[next].name}（当前屏幕顶层=${scene.stack[0]}）`);
+  render();
+});
+
+onEl('emb-simplify', 'click', () => {
+  state.emb.simplifyFolds();
+  populateEmbSelects();
+  flash('网格简化完成：邻近衣褶甲(fold-c3)/乙(fold-c5)交换屏幕顺序，指针遮挡者由乙变为甲');
+  render();
+});
+
+onEl('emb-restore-grid', 'click', () => {
+  state.emb.restoreFolds();
+  populateEmbSelects();
+  flash('已恢复原始 9 列网格的衣褶登记顺序');
+  render();
+});
+
+onEl('emb-piece-select', 'change', (ev) => {
+  state.emb.selectPiece(ev.target.value);
+  flash(`目标割片：${ev.target.value}`);
+  render();
+});
+
+onEl('emb-place', 'click', () => {
+  const r = state.emb.placeCurrent();
+  syncEmbPanel();
+  flash(`已在 ${r.pieceId} 中心落位「${state.project.embroidery.patch.text}」，采用衣褶=${r.resolvedFold || '无'}`);
+  render();
+});
+
+onEl('emb-undo', 'click', () => {
+  flash(state.emb.undo() ? '刺绣撤销：仅回退刺绣来源操作，网格权重历史不受影响' : '没有可撤销的刺绣操作');
+  syncEmbPanel();
+  populateEmbSelects();
+  render();
+});
+
+onEl('emb-redo', 'click', () => {
+  flash(state.emb.redo() ? '刺绣重做：按来源恢复刺绣状态' : '没有可重做的刺绣操作');
+  syncEmbPanel();
+  populateEmbSelects();
+  render();
+});
+
+onEl('emb-review', 'click', () => {
+  const editorReport = reviewEmbroidery(state.project);
+  const roundTrip = reviewAfterRoundTrip(state.project, serializeProject, openProject);
+  const deliveryReport = roundTrip.deliveryReport;
+  const pass = editorReport.pass && roundTrip.pass;
+  showEmbResult(
+    `<div class="rec-head">复核时机一 · 纸偶动画编辑器内（${editorReport.pass ? '通过' : '失败'}，${editorReport.checks.length} 项，针脚 ${editorReport.stitchCount}）</div>` +
+      checksHtml(editorReport) +
+      `<div class="rec-head">复核时机二 · 序列化回读 / 真实交付（往返 ${roundTrip.pass ? '通过' : '失败'}；成件复核 ${deliveryReport.pass ? '通过' : '失败'}，${deliveryReport.checks.length} 项）</div>` +
+      checksHtml(deliveryReport),
+    pass,
+  );
+  flash(pass ? '「印花正翻」与「衣褶遮挡」两次复核时机均通过' : '刺绣复核存在失败项，详见面板');
+});
+
+onEl('emb-diverge', 'click', () => {
+  const cap = captureDivergentRun(state.project);
+  if (!cap.preserved) {
+    showEmbResult(`<div class="rec-head">本次两种策略结果相同（${escapeHtml(cap.reason)}）</div><p class="hint">按任务要求，仅留存“结果不再相同”的那一次；可先点「网格简化·交换邻褶屏幕顺序」再留存。</p>`, false);
+    flash('对照结果相同，未留存分歧运行');
+    return;
+  }
+  const rv = reverifyDivergentRecord(cap.record);
+  const rec = cap.record;
+  populateEmbSelects();
+  showEmbResult(
+    `<div class="rec-head">已在纸偶动画编辑器留存第 ${cap.sequence} 次分歧运行（纸偶动画师可复验）</div>` +
+      `<p>字样 ${JSON.stringify(rec.text)}；邻褶屏幕顶层 ${rec.orderBefore.topPairFold} → ${rec.orderAfter.topPairFold}；` +
+      `指针遮挡者 ${rec.blockingBefore} → ${rec.blockingAfter}。</p>` +
+      `<ul>` +
+      `<li class="bad">像素跟随：针脚 ${rec.pixel.stitchCount}，跨进褶背命中 ${rec.pixel.backFaceHits}（${rec.pixel.crossesIntoFoldBack ? '故障成立' : '未穿越'}）</li>` +
+      `<li class="ok">裁片排：针脚 ${rec.piece.stitchCount}，轮廓内=${rec.piece.withinPiece}，扣合断字=${rec.piece.closureBreak}</li>` +
+      `</ul>` +
+      `<div class="rec-head">独立复验：${rv.pass ? '通过' : '未通过'}</div>` +
+      checksHtml(rv),
+    rv.pass,
+  );
+  flash(`已留存结果不再相同的那一次（#${cap.sequence}），独立复验 ${rv.pass ? '通过' : '失败'}`);
+  render();
+});
+
+onEl('emb-reverify', 'click', () => {
+  const rec = state.project.embroidery.divergentRun;
+  if (!rec) {
+    showEmbResult('<div class="rec-head">尚无留存记录</div><p class="hint">请先执行「留存“结果不再相同”的那一次」。</p>', false);
+    flash('没有可复验的留存记录');
+    return;
+  }
+  const rv = reverifyDivergentRecord(rec);
+  showEmbResult(
+    `<div class="rec-head">纸偶动画师复验留存记录（${rec.format}，第 ${state.project.embroidery.runSequence} 次）</div>` +
+      `<p>${escapeHtml(rec.label)}</p>` + checksHtml(rv),
+    rv.pass,
+  );
+  flash(`留存记录复验：${rv.pass ? '全部检查通过' : '存在失败项'}`);
+});
+
+onEl('emb-view-piece', 'click', () => {
+  const art = buildCutPieceArtifact(state.project);
+  const panel = $('embroidery-panel');
+  if (panel && typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  showEmbResult(
+    `<div class="rec-head">剪下的带字衣片 · ${escapeHtml(art.pieceName)}（${art.pieceId}）</div>` +
+      `<p>字样 <b>${escapeHtml(art.text)}</b>；印花参照=${art.printReference === 'back' ? '翻（镜像）' : '正（正面）'}；旋转 ${art.rotationDeg}°；` +
+      `操作者选择衣褶=${art.foldId || '未指定'}。</p>` +
+      `<ul>` +
+      `<li class="${art.checks.withinPiece ? 'ok' : 'bad'}">针脚 ${art.checks.stitchCount} 针，轮廓外端点 ${art.checks.outsideCount}</li>` +
+      `<li class="${!art.checks.closureBreak ? 'ok' : 'bad'}">扣合处断字检查：${art.checks.closureBreak ? '断字' : '完整'}</li>` +
+      `<li class="${art.choiceAccepted ? 'ok' : 'bad'}">以剪下的带字衣片判定操作者选择：${art.choiceAccepted ? '成立' : '不成立（' + escapeHtml(art.choiceReasons.join('；')) + '）'}</li>` +
+      `</ul>`,
+    art.choiceAccepted,
+  );
+  flash(`直接查看剪下的带字衣片：${art.text}，选择判定 ${art.choiceAccepted ? '通过' : '未通过'}`);
+  render();
+});
+
+function downloadEmbArtifact(kind) {
+  const dl = deliverCutPiece(state.project);
+  const content = kind === 'svg' ? dl.svg : dl.json;
+  const mime = kind === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/json;charset=utf-8';
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${state.project.name.replace(/\s+/g, '-')}-带字衣片.${kind}`;
+  a.click();
+  URL.revokeObjectURL(url);
+  flash(`已导出真实交付成件：${kind === 'svg' ? 'cut-text-piece.svg' : 'cut-text-piece.json'}（${content.length} 字符）`);
+}
+
+onEl('emb-export-json', 'click', () => downloadEmbArtifact('json'));
+onEl('emb-export-svg', 'click', () => downloadEmbArtifact('svg'));
+
 // ---------- 复核 ----------
 document.getElementById('review').addEventListener('click', () => {
   const text = serializeProject(state.project);
@@ -234,6 +544,9 @@ document.getElementById('active-mesh').addEventListener('change', (ev) => {
   const target = idx === 0 ? state.project : state.copies[idx - 1];
   state.project = target;
   state.editor = createEditor(target);
+  state.emb = createEmbroideryController(target);
+  populateEmbSelects();
+  syncEmbPanel();
   render();
 });
 
@@ -255,6 +568,9 @@ document.getElementById('open-file').addEventListener('change', (ev) => {
     try {
       state.project = openProject(String(reader.result));
       state.editor = createEditor(state.project);
+      state.emb = createEmbroideryController(state.project);
+      populateEmbSelects();
+      syncEmbPanel();
       flash(`已在编辑器打开：${state.project.name}`);
       render();
     } catch (err) {
@@ -305,4 +621,6 @@ for (let i = 0; i < state.project.mesh.vertices.length; i++) {
   pick.appendChild(opt);
 }
 
+populateEmbSelects();
+syncEmbPanel();
 render();

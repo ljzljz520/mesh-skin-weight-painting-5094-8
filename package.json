@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node test/run-tests.js",
-    "serve": "node server.mjs"
+    "serve": "node server.mjs",
+    "e2e:embroidery": "node test/e2e-embroidery.mjs"
   }
 }
